@@ -49,10 +49,15 @@ const BGM = "https://api.bgm.tv/v0";
 // One queue for Jikan: no more than one request per 450ms, including retries.
 let queue = Promise.resolve();
 let lastRequest = 0;
+let jikanDownUntil = 0;
 const pending = new Map<string, Promise<unknown>>();
 async function network(url: string, body?: unknown): Promise<any> {
+  const isJikan = url.startsWith(JIKAN);
+  if (isJikan && Date.now() < jikanDownUntil) {
+    throw new Error("Jikan 暫時無法連線，已自動切換至備援來源。");
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (url.startsWith(JIKAN)) {
+    if (isJikan) {
       await new Promise((r) =>
         setTimeout(r, Math.max(0, 450 - (Date.now() - lastRequest))),
       );
@@ -64,9 +69,10 @@ async function network(url: string, body?: unknown): Promise<any> {
         method: body ? "POST" : "GET",
         headers: body ? { "Content-Type": "application/json" } : {},
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(isJikan ? 5000 : 10000),
       });
     } catch {
+      if (isJikan) jikanDownUntil = Date.now() + 60000;
       throw new Error(
         "無法連線至動畫資料來源，請稍後重試。你的收藏仍可正常使用。",
       );
@@ -756,12 +762,96 @@ export async function fetchAnimeThemesById(
   };
 }
 
+export async function fetchBangumiThemes(bgmId: number): Promise<{
+  openings: string[];
+  endings: string[];
+  relatedSeasons: NonNullable<Anime["relatedSeasons"]>;
+}> {
+  const r = await request(`/subjects/${bgmId}/subjects`, undefined, true);
+  const rows = Array.isArray(r) ? r : [];
+  const openings: string[] = [];
+  const endings: string[] = [];
+  const relatedSeasons: NonNullable<Anime["relatedSeasons"]> = [];
+  for (const item of rows) {
+    const label = traditional(item.name_cn || "") || item.name || "";
+    if (!label) continue;
+    if (item.relation === "片头曲") openings.push(label);
+    else if (item.relation === "片尾曲") endings.push(label);
+    else if (
+      (item.relation === "前传" || item.relation === "续集") &&
+      item.id > 0
+    ) {
+      relatedSeasons.push({
+        id: BGM_OFFSET + Number(item.id),
+        title: label.slice(0, 500),
+        relation: item.relation === "前传" ? "Prequel" : "Sequel",
+      });
+    }
+  }
+  return { openings, endings, relatedSeasons };
+}
+
+async function resolveBangumiId(anime: Anime): Promise<number | null> {
+  if (anime.id >= BGM_OFFSET && anime.id < 1_500_000_000)
+    return anime.id - BGM_OFFSET;
+  const keyword = (anime.ja || anime.zh || anime.title || "").trim();
+  if (!keyword) return null;
+  try {
+    const r = await request(
+      "/search/subjects?limit=5",
+      { keyword, filter: { type: [2], nsfw: false } },
+      true,
+    );
+    const list = r.data ?? [];
+    const exact = list.find(
+      (b: any) =>
+        (anime.ja && keyName(b.name) === keyName(anime.ja)) ||
+        (anime.zh &&
+          b.name_cn &&
+          keyName(traditional(b.name_cn)) === keyName(anime.zh)),
+    );
+    return (exact ?? list[0])?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchThemesForAnime(
+  anime: Anime,
+): Promise<{ openings: string[]; endings: string[] }> {
+  // Prefer direct Bangumi subjects endpoint for Bangumi IDs (fast, no 450ms throttle).
+  if (anime.id >= BGM_OFFSET && anime.id < 1_500_000_000) {
+    try {
+      const bgm = await fetchBangumiThemes(anime.id - BGM_OFFSET);
+      if (bgm.openings.length || bgm.endings.length) {
+        return { openings: bgm.openings, endings: bgm.endings };
+      }
+    } catch {}
+  }
+  // Try Jikan if MAL ID and Jikan is healthy.
+  if (anime.id < BGM_OFFSET && Date.now() >= jikanDownUntil) {
+    try {
+      const t = await fetchAnimeThemesById(anime.id);
+      if (t.openings.length || t.endings.length) return t;
+    } catch {}
+  }
+  // Fallback to Bangumi related music subjects.
+  const bgmId = await resolveBangumiId(anime);
+  if (bgmId) {
+    try {
+      const bgm = await fetchBangumiThemes(bgmId);
+      return { openings: bgm.openings, endings: bgm.endings };
+    } catch {}
+  }
+  return { openings: [], endings: [] };
+}
+
 export async function fetchSeriesMediaAndThemes(anime: Anime): Promise<{
   trailer: Anime["trailer"];
   themes: { openings: string[]; endings: string[] } | null;
   relatedSeasons: NonNullable<Anime["relatedSeasons"]>;
 }> {
-  if (anime.id < BGM_OFFSET) {
+  if (anime.id < BGM_OFFSET && Date.now() >= jikanDownUntil) {
     if (anime.themes || anime.trailer || anime.relatedSeasons?.length) {
       return {
         trailer: anime.trailer ?? null,
@@ -769,14 +859,38 @@ export async function fetchSeriesMediaAndThemes(anime: Anime): Promise<{
         relatedSeasons: anime.relatedSeasons ?? [],
       };
     }
-    const r = await request(`/anime/${anime.id}/full`);
-    const norm = normalize(r.data);
-    return {
-      trailer: norm.trailer ?? null,
-      themes: norm.themes ?? null,
-      relatedSeasons: norm.relatedSeasons ?? [],
-    };
+    try {
+      const r = await request(`/anime/${anime.id}/full`);
+      const norm = normalize(r.data);
+      return {
+        trailer: norm.trailer ?? null,
+        themes: norm.themes ?? null,
+        relatedSeasons: norm.relatedSeasons ?? [],
+      };
+    } catch {}
   }
+  const bgmId = await resolveBangumiId(anime);
+  if (bgmId) {
+    try {
+      const bgm = await fetchBangumiThemes(bgmId);
+      if (
+        bgm.openings.length ||
+        bgm.endings.length ||
+        bgm.relatedSeasons.length
+      ) {
+        return {
+          trailer: anime.trailer ?? null,
+          themes:
+            bgm.openings.length || bgm.endings.length
+              ? { openings: bgm.openings, endings: bgm.endings }
+              : null,
+          relatedSeasons: bgm.relatedSeasons,
+        };
+      }
+    } catch {}
+  }
+  if (Date.now() < jikanDownUntil)
+    return { trailer: null, themes: null, relatedSeasons: [] };
   const keyword = (anime.ja || anime.title || anime.zh || "").trim();
   if (!keyword) return { trailer: null, themes: null, relatedSeasons: [] };
   const search = await request(
@@ -815,7 +929,10 @@ export async function fetchRelatedSeasonThemes(
   }> = [];
   for (const rel of ordered) {
     try {
-      const t = await fetchAnimeThemesById(rel.id);
+      const t =
+        rel.id >= BGM_OFFSET && rel.id < 1_500_000_000
+          ? await fetchBangumiThemes(rel.id - BGM_OFFSET)
+          : await fetchAnimeThemesById(rel.id);
       if (t.openings.length || t.endings.length) {
         out.push({
           animeId: rel.id,

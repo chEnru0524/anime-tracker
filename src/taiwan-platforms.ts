@@ -210,16 +210,17 @@ export async function withTaiwanPlatforms(anime: Anime) {
 
 export async function withTaiwanPlatformsBatch(items: Anime[]) {
   if (!items.length) return items;
-  try {
-    const { data } = await loadDataset();
-    return items.map((anime) => {
-      const extra = matchTaiwanPlatforms(anime, data);
-      if (!extra.length) return anime;
-      return { ...anime, platforms: mergePlatforms(extra, anime.platforms) };
-    });
-  } catch {
+  if (!memoryDataset) {
+    // Trigger background download/cache warm-up without blocking seasonal rendering.
+    void loadDataset().catch(() => {});
     return items;
   }
+  const data = memoryDataset.data;
+  return items.map((anime) => {
+    const extra = matchTaiwanPlatforms(anime, data);
+    if (!extra.length) return anime;
+    return { ...anime, platforms: mergePlatforms(extra, anime.platforms) };
+  });
 }
 
 export function taiwanPlatformSearchLinks(anime: Anime): Array<{

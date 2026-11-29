@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, Music, Search } from "lucide-react";
-import { fetchAnimeThemesById, provider } from "./api";
+import { fetchThemesForAnime, provider } from "./api";
 import { Cover, Empty, Loading } from "./components";
 import {
   currentSeason,
@@ -66,51 +66,62 @@ export function ThemesPage() {
 
     void (async () => {
       try {
+        const seasonResults = await Promise.allSettled(
+          targets.map((t) =>
+            provider.season(t.y, t.s, 1).then((res) => ({
+              items: res.items,
+              seasonLabel: `${t.y} ${seasons[t.s]}`,
+            })),
+          ),
+        );
+        if (!active || abortRef.current !== runId) return;
         const collected: Array<{ anime: Anime; seasonLabel: string }> = [];
         const seen = new Set<number>();
-        for (const t of targets) {
-          if (!active || abortRef.current !== runId) return;
-          const res = await provider.season(t.y, t.s, 1);
-          for (const a of res.items) {
+        for (const res of seasonResults) {
+          if (res.status !== "fulfilled") continue;
+          for (const a of res.value.items) {
             if (seen.has(a.id)) continue;
             seen.add(a.id);
-            collected.push({
-              anime: a,
-              seasonLabel: `${t.y} ${seasons[t.s]}`,
-            });
+            collected.push({ anime: a, seasonLabel: res.value.seasonLabel });
           }
         }
-        if (!active || abortRef.current !== runId) return;
         setLoadingList(false);
-
-        const malItems = collected.filter((x) => x.anime.id < 1_000_000_000);
-        setProgress({ done: 0, total: malItems.length });
-        if (!malItems.length) return;
+        setProgress({ done: 0, total: collected.length });
+        if (!collected.length) return;
 
         setFetchingThemes(true);
-        for (let i = 0; i < malItems.length; i++) {
-          if (!active || abortRef.current !== runId) return;
-          const { anime, seasonLabel } = malItems[i];
-          try {
-            const raw = await fetchAnimeThemesById(anime.id);
-            if (!active || abortRef.current !== runId) return;
-            const parsed = parseAnimeThemes(raw, title(anime));
-            if (parsed.openings.length || parsed.endings.length) {
-              setEntries((prev) => [
-                ...prev,
-                {
-                  anime,
-                  seasonLabel,
-                  openings: parsed.openings,
-                  endings: parsed.endings,
-                },
-              ]);
+        let cursor = 0;
+        let done = 0;
+        const workerCount = Math.min(4, collected.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < collected.length) {
+              if (!active || abortRef.current !== runId) return;
+              const { anime, seasonLabel } = collected[cursor++];
+              try {
+                const raw = await fetchThemesForAnime(anime);
+                if (!active || abortRef.current !== runId) return;
+                const parsed = parseAnimeThemes(raw, title(anime));
+                if (parsed.openings.length || parsed.endings.length) {
+                  setEntries((prev) => [
+                    ...prev,
+                    {
+                      anime,
+                      seasonLabel,
+                      openings: parsed.openings,
+                      endings: parsed.endings,
+                    },
+                  ]);
+                }
+              } catch {
+                /* Skip individual failures so the rest of the season still loads. */
+              }
+              done++;
+              if (active && abortRef.current === runId)
+                setProgress({ done, total: collected.length });
             }
-          } catch {
-            /* Skip individual failures so the rest of the season still loads. */
-          }
-          setProgress({ done: i + 1, total: malItems.length });
-        }
+          }),
+        );
       } catch (e) {
         if (active && abortRef.current === runId) {
           setError(
