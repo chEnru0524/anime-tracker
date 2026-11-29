@@ -3,17 +3,28 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ExternalLink,
+  Music,
+  Play,
   Plus,
   Save,
   Trash2,
   Star,
 } from "lucide-react";
-import { provider } from "./api";
+import {
+  provider,
+  fetchSeriesMediaAndThemes,
+  fetchRelatedSeasonThemes,
+} from "./api";
 import { fetchAniListDetail } from "./anilist";
 import {
   withTaiwanPlatforms,
   taiwanPlatformSearchLinks,
 } from "./taiwan-platforms";
+import {
+  parseAnimeThemes,
+  trailerSearchUrl,
+  type ThemeSong,
+} from "./themes";
 import { useStore } from "./store";
 import { AddButtons, Cover, Loading, Progress, dateLabel } from "./components";
 import {
@@ -231,6 +242,7 @@ export function Detail() {
               </details>
             )}
           </section>
+          <TrailerAndThemes key={`media-${a.id}`} anime={a} />
           {record && <PersonalEditor key={a.id} anime={a} record={record} />}
           <section className="detail-section">
             <h2>在哪裡看</h2>
@@ -599,5 +611,245 @@ function PlatformEditor({
         </button>
       )}
     </div>
+  );
+}
+function ThemeList({ songs }: { songs: ThemeSong[] }) {
+  if (!songs.length) return null;
+  return (
+    <ul className="theme-song-list">
+      {songs.map((song, i) => (
+        <li className="theme-song-row" key={`${song.kind}-${song.index}-${i}`}>
+          <span
+            className={`theme-badge ${song.kind === "OP" ? "op" : "ed"}`}
+          >
+            {song.kind}
+            {song.index}
+          </span>
+          <div className="theme-song-info">
+            <b>{song.title}</b>
+            <span>
+              {song.artist || "歌手未標示"}
+              {song.episodes ? ` · 第 ${song.episodes} 集` : ""}
+            </span>
+          </div>
+          <div className="theme-song-links">
+            <a
+              href={song.youtubeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              YouTube <ExternalLink size={12} />
+            </a>
+            <a
+              href={song.spotifyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Spotify <ExternalLink size={12} />
+            </a>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+function TrailerAndThemes({ anime }: { anime: Anime }) {
+  const [playEmbed, setPlayEmbed] = useState(false);
+  const [extraTrailer, setExtraTrailer] = useState<Anime["trailer"]>(null);
+  const [extraThemes, setExtraThemes] = useState<{
+    openings: string[];
+    endings: string[];
+  } | null>(null);
+  const [extraRelated, setExtraRelated] = useState<
+    NonNullable<Anime["relatedSeasons"]>
+  >([]);
+  const [loadingMedia, setLoadingMedia] = useState(false);
+  const [relatedGroups, setRelatedGroups] = useState<
+    Array<{
+      animeId: number;
+      label: string;
+      openings: ThemeSong[];
+      endings: ThemeSong[];
+    }>
+  >([]);
+  const [loadingRelated, setLoadingRelated] = useState(false);
+  const [relatedLoaded, setRelatedLoaded] = useState(false);
+
+  const trailer = anime.trailer ?? extraTrailer;
+  const rawThemes = anime.themes ?? extraThemes;
+  const relatedSeasons = anime.relatedSeasons?.length
+    ? anime.relatedSeasons
+    : extraRelated;
+  const name = title(anime);
+  const currentThemes = parseAnimeThemes(rawThemes, name);
+  const hasCurrentThemes =
+    currentThemes.openings.length > 0 || currentThemes.endings.length > 0;
+
+  async function loadMissingMedia() {
+    if (loadingMedia) return;
+    setLoadingMedia(true);
+    try {
+      const res = await fetchSeriesMediaAndThemes(anime);
+      if (res.trailer) setExtraTrailer(res.trailer);
+      if (res.themes) setExtraThemes(res.themes);
+      if (res.relatedSeasons.length) setExtraRelated(res.relatedSeasons);
+    } catch {
+      /* Fallback links remain available. */
+    } finally {
+      setLoadingMedia(false);
+    }
+  }
+
+  async function loadOtherSeasons() {
+    if (loadingRelated || !relatedSeasons.length) return;
+    setLoadingRelated(true);
+    try {
+      const res = await fetchRelatedSeasonThemes(relatedSeasons);
+      setRelatedGroups(
+        res.map((g) => ({
+          animeId: g.animeId,
+          label: g.label,
+          ...parseAnimeThemes(
+            { openings: g.openings, endings: g.endings },
+            name,
+          ),
+        })),
+      );
+      setRelatedLoaded(true);
+    } finally {
+      setLoadingRelated(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="detail-section">
+        <h2>預告 PV</h2>
+        {trailer?.youtubeId ? (
+          <div className="trailer-card">
+            <div className="trailer-frame">
+              {playEmbed ? (
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${trailer.youtubeId}?autoplay=1`}
+                  title={`${name} 官方預告`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="trailer-poster"
+                  onClick={() => setPlayEmbed(true)}
+                  aria-label={`播放 ${name} 預告`}
+                >
+                  {trailer.thumbnail && (
+                    <img
+                      src={trailer.thumbnail}
+                      alt={`${name} 預告縮圖`}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                  <span className="trailer-play-btn">
+                    <Play size={16} />
+                    播放官方預告
+                  </span>
+                </button>
+              )}
+            </div>
+            <div className="trailer-links">
+              <a
+                href={trailer.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                前往 YouTube 觀看 <ExternalLink size={13} />
+              </a>
+              <a
+                href={trailerSearchUrl(anime)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                搜尋更多 PV／預告 <ExternalLink size={13} />
+              </a>
+            </div>
+          </div>
+        ) : (
+          <div className="trailer-links">
+            {trailer?.url && (
+              <a
+                href={trailer.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                前往觀看官方預告 <ExternalLink size={13} />
+              </a>
+            )}
+            <a
+              href={trailerSearchUrl(anime)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              在 YouTube 搜尋官方預告（PV） <ExternalLink size={13} />
+            </a>
+          </div>
+        )}
+      </section>
+
+      <section className="detail-section">
+        <div className="section-heading">
+          <h2>主題曲 OP / ED</h2>
+          <Music size={18} />
+        </div>
+        {hasCurrentThemes ? (
+          <>
+            <ThemeList
+              songs={[...currentThemes.openings, ...currentThemes.endings]}
+            />
+          </>
+        ) : (
+          <div className="action-row">
+            <p className="muted">
+              {anime.id >= 1_000_000_000
+                ? "此來源尚未附帶主題曲清單，可點擊查詢 MAL 主題曲資料。"
+                : "目前尚無收錄本季 OP / ED 資料。"}
+            </p>
+            {anime.id >= 1_000_000_000 && (
+              <button
+                disabled={loadingMedia}
+                onClick={() => void loadMissingMedia()}
+              >
+                {loadingMedia ? "查詢中…" : "查詢預告與 OP / ED"}
+              </button>
+            )}
+          </div>
+        )}
+        {relatedSeasons.length > 0 && !relatedLoaded && (
+          <div className="action-row" style={{ marginTop: 12 }}>
+            <button
+              disabled={loadingRelated}
+              onClick={() => void loadOtherSeasons()}
+            >
+              {loadingRelated
+                ? "正在載入其他季度 OP / ED…"
+                : `載入其他季度的 OP / ED（共 ${Math.min(6, relatedSeasons.length)} 季）`}
+            </button>
+          </div>
+        )}
+        {relatedGroups.map((group) => (
+          <div className="theme-season-group" key={group.animeId}>
+            <h3>
+              <Link to={`/anime/${group.animeId}`}>{group.label}</Link>
+            </h3>
+            <ThemeList songs={[...group.openings, ...group.endings]} />
+          </div>
+        ))}
+        {relatedLoaded && !relatedGroups.length && (
+          <p className="muted" style={{ marginTop: 10 }}>
+            其他關聯季度目前尚無收錄 OP / ED 資料。
+          </p>
+        )}
+      </section>
+    </>
   );
 }

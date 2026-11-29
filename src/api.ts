@@ -125,8 +125,57 @@ const keyName = (s: string) =>
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]/gu, "");
+import { extractYoutubeId } from "./themes";
+function normalizeTrailer(t: any): Anime["trailer"] {
+  if (!t) return null;
+  const youtubeId =
+    (typeof t.youtube_id === "string" && /^[A-Za-z0-9_-]{11}$/.test(t.youtube_id)
+      ? t.youtube_id
+      : undefined) ||
+    extractYoutubeId(t.url) ||
+    extractYoutubeId(t.embed_url);
+  const url =
+    (typeof t.url === "string" && /^https?:\/\//i.test(t.url) ? t.url : "") ||
+    (youtubeId ? `https://www.youtube.com/watch?v=${youtubeId}` : "");
+  if (!url) return null;
+  const thumb =
+    t.images?.maximum_image_url ||
+    t.images?.large_image_url ||
+    (youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg` : undefined);
+  return {
+    youtubeId,
+    url,
+    thumbnail:
+      typeof thumb === "string" && /^https?:\/\//i.test(thumb)
+        ? thumb
+        : undefined,
+  };
+}
 function normalize(raw: any): Anime {
   const d = raw.aired?.prop?.from;
+  const relatedSeasons = Array.isArray(raw.relations)
+    ? raw.relations
+        .filter(
+          (rel: any) =>
+            rel.relation === "Sequel" || rel.relation === "Prequel",
+        )
+        .flatMap((rel: any) =>
+          (rel.entry ?? [])
+            .filter((e: any) => e.type === "anime" && e.mal_id > 0)
+            .map((e: any) => ({
+              id: Number(e.mal_id),
+              title: String(e.name || "").slice(0, 500),
+              relation: String(rel.relation),
+            })),
+        )
+        .slice(0, 30)
+    : undefined;
+  const openings = Array.isArray(raw.theme?.openings)
+    ? raw.theme.openings.filter((x: unknown) => typeof x === "string" && x.trim())
+    : [];
+  const endings = Array.isArray(raw.theme?.endings)
+    ? raw.theme.endings.filter((x: unknown) => typeof x === "string" && x.trim())
+    : [];
   return {
     id: raw.mal_id,
     title: raw.title || raw.title_japanese || "未命名動畫",
@@ -166,6 +215,9 @@ function normalize(raw: any): Anime {
         source: "api" as const,
       })),
     detail: false,
+    trailer: normalizeTrailer(raw.trailer),
+    themes: openings.length || endings.length ? { openings, endings } : null,
+    relatedSeasons: relatedSeasons?.length ? relatedSeasons : undefined,
   };
 }
 function mergeChinese(a: Anime, b: any): Anime {
@@ -674,6 +726,7 @@ provider.detail = async (id) => {
       cover: anime.cover || ani.cover || "",
       episodes: anime.episodes ?? ani.episodes ?? null,
       nextAiring: ani.nextAiring ?? anime.nextAiring ?? null,
+      trailer: anime.trailer ?? ani.trailer ?? null,
       platforms: mergedPlatforms,
     };
   }
@@ -690,3 +743,92 @@ provider.search = async (query, page = 1) => {
     return bangumiCatalog(query, page);
   }
 };
+
+export async function fetchAnimeThemesById(
+  malId: number,
+): Promise<{ openings: string[]; endings: string[] }> {
+  const r = await request(`/anime/${malId}/themes`);
+  return {
+    openings: Array.isArray(r.data?.openings)
+      ? r.data.openings.filter((x: unknown) => typeof x === "string" && x.trim())
+      : [],
+    endings: Array.isArray(r.data?.endings)
+      ? r.data.endings.filter((x: unknown) => typeof x === "string" && x.trim())
+      : [],
+  };
+}
+
+export async function fetchSeriesMediaAndThemes(anime: Anime): Promise<{
+  trailer: Anime["trailer"];
+  themes: { openings: string[]; endings: string[] } | null;
+  relatedSeasons: NonNullable<Anime["relatedSeasons"]>;
+}> {
+  if (anime.id < BGM_OFFSET) {
+    if (anime.themes || anime.trailer || anime.relatedSeasons?.length) {
+      return {
+        trailer: anime.trailer ?? null,
+        themes: anime.themes ?? null,
+        relatedSeasons: anime.relatedSeasons ?? [],
+      };
+    }
+    const r = await request(`/anime/${anime.id}/full`);
+    const norm = normalize(r.data);
+    return {
+      trailer: norm.trailer ?? null,
+      themes: norm.themes ?? null,
+      relatedSeasons: norm.relatedSeasons ?? [],
+    };
+  }
+  const keyword = (anime.ja || anime.title || anime.zh || "").trim();
+  if (!keyword) return { trailer: null, themes: null, relatedSeasons: [] };
+  const search = await request(
+    `/anime?q=${encodeURIComponent(keyword)}&sfw=true&limit=3`,
+  );
+  const first = (search.data ?? [])[0];
+  if (!first?.mal_id) return { trailer: null, themes: null, relatedSeasons: [] };
+  const full = await request(`/anime/${first.mal_id}/full`);
+  const norm = normalize(full.data);
+  return {
+    trailer: norm.trailer ?? null,
+    themes: norm.themes ?? null,
+    relatedSeasons: norm.relatedSeasons ?? [],
+  };
+}
+
+export async function fetchRelatedSeasonThemes(
+  related: NonNullable<Anime["relatedSeasons"]>,
+): Promise<
+  Array<{
+    animeId: number;
+    label: string;
+    openings: string[];
+    endings: string[];
+  }>
+> {
+  const ordered = [
+    ...related.filter((r) => r.relation === "Prequel"),
+    ...related.filter((r) => r.relation === "Sequel"),
+  ].slice(0, 6);
+  const out: Array<{
+    animeId: number;
+    label: string;
+    openings: string[];
+    endings: string[];
+  }> = [];
+  for (const rel of ordered) {
+    try {
+      const t = await fetchAnimeThemesById(rel.id);
+      if (t.openings.length || t.endings.length) {
+        out.push({
+          animeId: rel.id,
+          label: `${rel.relation === "Prequel" ? "前作／前季" : "續作／續季"}：${rel.title}`,
+          openings: t.openings,
+          endings: t.endings,
+        });
+      }
+    } catch {
+      /* Skip individual failures so other seasons still display. */
+    }
+  }
+  return out;
+}

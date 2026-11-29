@@ -63,6 +63,31 @@ export const animeSchema = z.object({
     })
     .nullable()
     .optional(),
+  trailer: z
+    .object({
+      youtubeId: z.string().max(40).optional(),
+      url: safeUrl,
+      thumbnail: safeUrl.optional(),
+    })
+    .nullable()
+    .optional(),
+  themes: z
+    .object({
+      openings: z.array(z.string().max(500)).max(100),
+      endings: z.array(z.string().max(500)).max(100),
+    })
+    .nullable()
+    .optional(),
+  relatedSeasons: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        title: z.string().max(500),
+        relation: z.string().max(50),
+      }),
+    )
+    .max(30)
+    .optional(),
 });
 const date = z.iso.datetime();
 export const recordSchema = z

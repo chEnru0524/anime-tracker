@@ -24,6 +24,7 @@ import {
   Bookmark,
   CheckCheck,
   Sparkles,
+  Music,
   X,
 } from "lucide-react";
 import { useStore } from "./store";
@@ -44,6 +45,9 @@ const Stats = lazy(() =>
 const BackupPage = lazy(() =>
   import("./settings").then((m) => ({ default: m.BackupPage })),
 );
+const ThemesPage = lazy(() =>
+  import("./themes-page").then((m) => ({ default: m.ThemesPage })),
+);
 
 const nav = [
   { to: "/", label: "首頁", icon: House },
@@ -51,6 +55,7 @@ const nav = [
   { to: "/season", label: "本季新番", icon: CalendarDays },
   { to: "/upcoming", label: "未來新番", icon: CalendarClock },
   { to: "/archive", label: "歷年動畫", icon: History },
+  { to: "/themes", label: "主題曲 OP/ED", icon: Music },
   { to: "/stats", label: "統計", icon: ChartNoAxesCombined },
 ];
 export default function App() {
@@ -155,6 +160,7 @@ export default function App() {
                   element={<Catalog key="archive" mode="archive" />}
                 />
                 <Route path="/search" element={<Catalog mode="search" />} />
+                <Route path="/themes" element={<ThemesPage />} />
                 <Route path="/anime/:id" element={<Detail />} />
                 <Route path="/stats" element={<Stats />} />
                 <Route path="/backup" element={<BackupPage />} />

@@ -8,6 +8,7 @@ describe("AniList parser", () => {
       episodes: 24,
       coverImage: { extraLarge: "https://s4.anilist.co/cover.jpg" },
       nextAiringEpisode: { episode: 10, airingAt: 1796200000 },
+      trailer: { id: "Iftf_9t782s", site: "youtube" },
       externalLinks: [
         { site: "Netflix", url: "https://www.netflix.com/title/123", type: "STREAMING" },
         { site: "Official Site", url: "https://example.jp", type: "INFO" },
@@ -18,6 +19,11 @@ describe("AniList parser", () => {
       cover: "https://s4.anilist.co/cover.jpg",
       episodes: 24,
       nextAiring: { episode: 10, airingAt: 1796200000 },
+      trailer: {
+        youtubeId: "Iftf_9t782s",
+        url: "https://www.youtube.com/watch?v=Iftf_9t782s",
+        thumbnail: "https://i.ytimg.com/vi/Iftf_9t782s/hqdefault.jpg",
+      },
       platforms: [
         {
           name: "Netflix",

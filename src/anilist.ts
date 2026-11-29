@@ -12,6 +12,7 @@ export type AniListEnrichment = {
   cover?: string;
   episodes?: number | null;
   nextAiring?: { episode: number; airingAt: number } | null;
+  trailer?: { youtubeId?: string; url: string; thumbnail?: string } | null;
   platforms: Platform[];
 };
 
@@ -28,6 +29,23 @@ const KNOWN_STREAMING: Record<string, { name: string; region: string }> = {
   "Ani-One Asia": { name: "Ani-One", region: "台灣" },
   "Bahamut Anime Crazy": { name: "巴哈姆特動畫瘋", region: "台灣" },
 };
+
+function mapTrailer(
+  t: { id?: string; site?: string; thumbnail?: string } | null | undefined,
+): { youtubeId?: string; url: string; thumbnail?: string } | null {
+  if (!t?.id || !t?.site) return null;
+  if (t.site.toLowerCase() === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(t.id)) {
+    return {
+      youtubeId: t.id,
+      url: `https://www.youtube.com/watch?v=${t.id}`,
+      thumbnail:
+        t.thumbnail && /^https?:\/\//i.test(t.thumbnail)
+          ? t.thumbnail
+          : `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg`,
+    };
+  }
+  return null;
+}
 
 function mapExternalLinks(
   links: Array<{ site?: string; url?: string; type?: string }> | undefined,
@@ -102,6 +120,7 @@ const DETAIL_BY_MAL = `query ($idMal: Int) {
     episodes
     coverImage { extraLarge large }
     nextAiringEpisode { episode airingAt }
+    trailer { id site thumbnail }
     externalLinks { site url type }
   }
 }`;
@@ -114,6 +133,7 @@ const DETAIL_BY_SEARCH = `query ($search: String) {
     episodes
     coverImage { extraLarge large }
     nextAiringEpisode { episode airingAt }
+    trailer { id site thumbnail }
     externalLinks { site url type }
   }
 }`;
@@ -136,6 +156,7 @@ export function parseAniListMedia(media: any): AniListEnrichment | null {
         ? media.episodes
         : null,
     nextAiring,
+    trailer: mapTrailer(media.trailer),
     platforms: mapExternalLinks(media.externalLinks),
   };
 }
