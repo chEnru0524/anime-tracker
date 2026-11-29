@@ -132,7 +132,21 @@ export function Detail() {
       .detail(Number(id))
       .then((r) => {
         if (active) {
-          setAnime(r.anime);
+          const mergedEpisodes =
+            record && record.anime.episodes !== null
+              ? Math.max(
+                  record.anime.episodes,
+                  r.anime.episodes ?? 0,
+                  record.progress,
+                )
+              : record && r.anime.episodes !== null
+                ? Math.max(r.anime.episodes, record.progress)
+                : r.anime.episodes;
+          setAnime({
+            ...r.anime,
+            episodes: mergedEpisodes,
+            zh: record?.anime.zh || r.anime.zh,
+          });
           setError(r.warning ?? "");
         }
       })
