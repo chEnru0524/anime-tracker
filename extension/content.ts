@@ -3,7 +3,39 @@ import {
   watchedRatio,
   historyEvents,
   mergeRanges,
+  parseVideoApiMeta,
 } from "../src/bahamut-dom";
+type VideoMeta = { cover: string | null; totalEpisodes: number | null };
+const videoMetaCache = new Map<string, Promise<VideoMeta>>();
+function fetchPublicVideoMeta(videoId: string): Promise<VideoMeta> {
+  const cached = videoMetaCache.get(videoId);
+  if (cached) return cached;
+  if (videoMetaCache.size >= 500) videoMetaCache.clear();
+  const job = (async (): Promise<VideoMeta> => {
+    try {
+      const response = await fetch(
+        `https://api.gamer.com.tw/anime/v1/video.php?videoSn=${encodeURIComponent(videoId)}`,
+        {
+          credentials: "omit",
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      if (!response.ok) return { cover: null, totalEpisodes: null };
+      return parseVideoApiMeta(await response.json());
+    } catch {
+      return { cover: null, totalEpisodes: null };
+    }
+  })();
+  videoMetaCache.set(videoId, job);
+  return job;
+}
+function mergeTotalEpisodes(
+  a: number | null | undefined,
+  b: number | null | undefined,
+): number | null {
+  if (a != null && b != null) return Math.max(a, b);
+  return a ?? b ?? null;
+}
 let settings = { enabled: false, threshold: 80 };
 let notice = "等待正片播放";
 async function status() {
@@ -140,12 +172,18 @@ async function sample() {
     return;
   sending = true;
   try {
+    const meta = await fetchPublicVideoMeta(identity.videoId);
     const at = new Date().toISOString();
     const r = await chrome.runtime.sendMessage({
       type: "ENQUEUE",
       events: [
         {
           ...identity,
+          cover: identity.cover ?? meta.cover,
+          totalEpisodes: mergeTotalEpisodes(
+            identity.totalEpisodes,
+            meta.totalEpisodes,
+          ),
           id: `live:${key}:${Math.floor(Date.now() / 60000)}`,
           kind: "live",
           watchedAt: at,
@@ -234,6 +272,35 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     const events = historyEvents(document, settings.threshold);
     if (!events.length)
       throw new Error("目前沒有可識別的觀看紀錄；請確認已登入且頁面載入完成");
+    const idsToFetch = [
+      ...new Set(
+        events
+          .filter((e) => e.videoId && (!e.cover || e.totalEpisodes == null))
+          .map((e) => e.videoId!),
+      ),
+    ];
+    if (idsToFetch.length) {
+      const deadline = Date.now() + 15000;
+      let cursor = 0;
+      const metaByVideo = new Map<string, VideoMeta>();
+      await Promise.all(
+        Array.from({ length: Math.min(5, idsToFetch.length) }, async () => {
+          while (cursor < idsToFetch.length && Date.now() < deadline) {
+            const vid = idsToFetch[cursor++];
+            metaByVideo.set(vid, await fetchPublicVideoMeta(vid));
+          }
+        }),
+      );
+      for (const e of events) {
+        const meta = e.videoId ? metaByVideo.get(e.videoId) : undefined;
+        if (!meta) continue;
+        e.cover = e.cover ?? meta.cover;
+        e.totalEpisodes = mergeTotalEpisodes(
+          e.totalEpisodes,
+          meta.totalEpisodes,
+        );
+      }
+    }
     for (let i = 0; i < events.length; i += 100) {
       const r = await chrome.runtime.sendMessage({
         type: "ENQUEUE",

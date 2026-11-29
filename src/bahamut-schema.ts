@@ -1,5 +1,20 @@
 import { z } from "zod";
 const sn = z.string().regex(/^[1-9]\d{0,11}$/);
+const safeCover = z
+  .string()
+  .max(3000)
+  .refine(
+    (s) =>
+      /^https?:\/\//i.test(s) &&
+      (() => {
+        try {
+          return !!new URL(s).hostname;
+        } catch {
+          return false;
+        }
+      })(),
+    "封面網址必須使用 http 或 https",
+  );
 export const watchEventSchema = z
   .object({
     id: z.string().min(1).max(180),
@@ -9,6 +24,8 @@ export const watchEventSchema = z
     title: z.string().min(1).max(500),
     episode: z.number().int().min(1).max(100000).nullable(),
     episodeLabel: z.string().max(100),
+    cover: safeCover.nullable().optional(),
+    totalEpisodes: z.number().int().min(1).max(100000).nullable().optional(),
     watchedAt: z.iso.datetime().nullable(),
     capturedAt: z.iso.datetime(),
     ratio: z.number().min(0).max(1).nullable(),

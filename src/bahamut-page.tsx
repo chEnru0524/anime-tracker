@@ -319,7 +319,9 @@ function EventRow({
     binding = matchingBinding(e, state.bindings);
   const [selected, setSelected] = useState(String(binding?.animeId ?? "")),
     [from, setFrom] = useState(String(binding?.from ?? 1)),
-    [to, setTo] = useState(String(binding?.to ?? e.episode ?? 1)),
+    [to, setTo] = useState(
+      String(binding?.to ?? e.totalEpisodes ?? e.episode ?? 1),
+    ),
     [offset, setOffset] = useState(String(binding?.offset ?? 0)),
     [episode, setEpisode] = useState(
       String(e.episode === null ? "" : e.episode + (binding?.offset ?? 0)),
@@ -336,17 +338,34 @@ function EventRow({
   const target = records.find((r) => r.anime.id === Number(selected));
   return (
     <article className="sync-event">
-      <h3>
-        {e.title} [{e.episodeLabel}]
-      </h3>
-      <p>
-        動畫瘋作品 #{e.seriesId} ·{" "}
-        {e.kind === "history" ? "首次匯入" : "實際觀看"} ·{" "}
-        {e.ratio === null ? "完成比例未定" : `${Math.round(e.ratio * 100)}%`} ·{" "}
-        {e.watchedAt
-          ? new Date(e.watchedAt).toLocaleString("zh-TW")
-          : "觀看時間未定"}
-      </p>
+      <div className="sync-event-head">
+        {e.cover && (
+          <img
+            className="sync-cover"
+            src={e.cover}
+            alt={e.title}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+          />
+        )}
+        <div>
+          <h3>
+            {e.title} [{e.episodeLabel}]
+          </h3>
+          <p>
+            動畫瘋作品 #{e.seriesId} ·{" "}
+            {e.totalEpisodes ? `共 ${e.totalEpisodes} 集 · ` : ""}
+            {e.kind === "history" ? "首次匯入" : "實際觀看"} ·{" "}
+            {e.ratio === null
+              ? "完成比例未定"
+              : `${Math.round(e.ratio * 100)}%`}{" "}
+            ·{" "}
+            {e.watchedAt
+              ? new Date(e.watchedAt).toLocaleString("zh-TW")
+              : "觀看時間未定"}
+          </p>
+        </div>
+      </div>
       {e.videoId && (
         <a
           href={`https://ani.gamer.com.tw/animeVideo.php?sn=${e.videoId}`}

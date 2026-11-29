@@ -10,6 +10,8 @@ import {
   mergeRanges,
   integerEpisode,
   displayWatchDate,
+  safeCoverUrl,
+  parseVideoApiMeta,
 } from "./bahamut-dom";
 import { mergeWatch } from "./bahamut-merge";
 import {
@@ -246,5 +248,93 @@ describe("trust boundaries and completion evidence", () => {
     expect(integerEpisode("08")).toBe(8);
     expect(displayWatchDate("")).toBeNull();
     expect(displayWatchDate("2026.09.01 20:15")).not.toBeNull();
+  });
+  it("syncs cover and totalEpisodes for Bahamut records and backfills previously synced items", async () => {
+    const cover = "https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG";
+    await receiveEvents([{ ...event, id: "first", cover: null, totalEpisodes: null }]);
+    let added = (await readLibrary()).find(
+      (r) => r.anime.bahamutSeriesId === "123",
+    )!;
+    expect(added.anime.cover).toBe("");
+    expect(added.anime.episodes).toBeNull();
+    // Re-receiving the same event ID with cover and totalEpisodes backfills existing record without changing progress.
+    await receiveEvents([
+      { ...event, id: "first", episode: 3, cover, totalEpisodes: 24 },
+    ]);
+    added = (await readLibrary()).find(
+      (r) => r.anime.bahamutSeriesId === "123",
+    )!;
+    expect(added.progress).toBe(8);
+    expect(added.anime.cover).toBe(cover);
+    expect(added.anime.episodes).toBe(24);
+    expect(added.anime.summary).toBe("由動畫瘋觀看紀錄建立；季度尚未補充。");
+    // Pending history event gets enriched when re-imported with metadata.
+    const histId = "history:999:888:unknown:1";
+    await receiveEvents([
+      {
+        ...event,
+        id: histId,
+        kind: "history",
+        seriesId: "999",
+        videoId: "888",
+        evidence: "site-history",
+        ratio: 1,
+      },
+    ]);
+    await receiveEvents([
+      {
+        ...event,
+        id: histId,
+        kind: "history",
+        seriesId: "999",
+        videoId: "888",
+        evidence: "site-history",
+        ratio: 1,
+        cover,
+        totalEpisodes: 12,
+      },
+    ]);
+    const pending = (await readSync()).pending.find((e) => e.id === histId)!;
+    expect(pending.cover).toBe(cover);
+    expect(pending.totalEpisodes).toBe(12);
+    await reviewEvent(histId, "apply", undefined, undefined, true);
+    const created = (await readLibrary()).find(
+      (r) => r.anime.bahamutSeriesId === "999",
+    )!;
+    expect(created.anime.cover).toBe(cover);
+    expect(created.anime.episodes).toBe(12);
+  });
+  it("validates cover URLs and parses Bahamut public video metadata", () => {
+    expect(
+      watchEventSchema.safeParse({ ...event, cover: "javascript:alert(1)" })
+        .success,
+    ).toBe(false);
+    expect(
+      watchEventSchema.safeParse({
+        ...event,
+        cover: "https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG",
+        totalEpisodes: 24,
+      }).success,
+    ).toBe(true);
+    expect(safeCoverUrl("//p2.bahamut.com.tw/B/ACG/c/1.jpg")).toBe(
+      "https://p2.bahamut.com.tw/B/ACG/c/1.jpg",
+    );
+    expect(safeCoverUrl("data:image/gif;base64,R0lGODlh")).toBeNull();
+    expect(
+      parseVideoApiMeta({
+        data: {
+          anime: {
+            cover: "https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG",
+            totalEpisode: 12,
+            episodes: {
+              "0": [{ episode: 1 }, { episode: 13 }, { episode: "SP" }],
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      cover: "https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG",
+      totalEpisodes: 13,
+    });
   });
 });

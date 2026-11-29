@@ -35,6 +35,9 @@ export function Detail() {
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (record?.anime.bahamutSeriesId) setAnime(record.anime);
+  }, [record?.anime]);
+  useEffect(() => {
     let active = true;
     setAnime(record?.anime ?? location.state?.anime);
     setLoading(true);

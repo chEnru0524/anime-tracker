@@ -5,6 +5,82 @@ export function integerEpisode(label: string) {
     ? Number(s)
     : null;
 }
+export function safeCoverUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return null;
+  const candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  try {
+    const u = new URL(candidate);
+    if (
+      (u.protocol !== "https:" && u.protocol !== "http:") ||
+      !u.hostname ||
+      u.href.length > 3000
+    )
+      return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+function extractCover(root: ParentNode, selectors: string[]): string | null {
+  for (const selector of selectors) {
+    const el = root.querySelector(selector);
+    if (!el) continue;
+    const raw =
+      el.tagName === "META"
+        ? el.getAttribute("content")
+        : el.getAttribute("data-src") ||
+          el.getAttribute("src") ||
+          (el as HTMLImageElement).currentSrc;
+    const url = safeCoverUrl(raw);
+    if (url) return url;
+  }
+  return null;
+}
+function extractSeasonTotalEpisodes(
+  doc: Document,
+  selected: Element | null,
+): number | null {
+  const container = selected?.closest("ul") ?? doc.querySelector(".season");
+  if (!container) return null;
+  const numbers = [...container.querySelectorAll("a[data-ani-video-sn]")]
+    .map((a) => integerEpisode(a.textContent ?? ""))
+    .filter((n): n is number => n !== null);
+  return numbers.length ? Math.max(...numbers) : null;
+}
+export function parseVideoApiMeta(payload: unknown): {
+  cover: string | null;
+  totalEpisodes: number | null;
+} {
+  const anime = (payload as { data?: { anime?: Record<string, unknown> } })
+    ?.data?.anime;
+  if (!anime || typeof anime !== "object")
+    return { cover: null, totalEpisodes: null };
+  const cover = safeCoverUrl(
+    typeof anime.cover === "string" ? anime.cover : null,
+  );
+  const candidates: number[] = [];
+  if (
+    typeof anime.totalEpisode === "number" &&
+    Number.isInteger(anime.totalEpisode) &&
+    anime.totalEpisode >= 1 &&
+    anime.totalEpisode <= 100000
+  )
+    candidates.push(anime.totalEpisode);
+  const mainEpisodes = (
+    anime.episodes as Record<string, Array<{ episode?: unknown }>> | undefined
+  )?.["0"];
+  if (Array.isArray(mainEpisodes)) {
+    for (const item of mainEpisodes) {
+      const ep = integerEpisode(String(item?.episode ?? ""));
+      if (ep !== null) candidates.push(ep);
+    }
+  }
+  return {
+    cover,
+    totalEpisodes: candidates.length ? Math.max(...candidates) : null,
+  };
+}
 export function playbackIdentity(doc: Document, href: string) {
   const videoId = aniVideoId(href);
   const selected = doc.querySelector(".season .playing a[data-ani-video-sn]");
@@ -21,12 +97,22 @@ export function playbackIdentity(doc: Document, href: string) {
   )
     return null;
   const episodeLabel = selected.textContent?.trim() ?? "";
+  const cover = extractCover(doc, [
+    'meta[property="og:image"]',
+    'meta[name="twitter:image"]',
+    ".anime-pic img",
+    ".data_img img",
+    ".anime_info img",
+  ]);
+  const totalEpisodes = extractSeasonTotalEpisodes(doc, selected);
   return {
     seriesId: series,
     videoId,
     title: heading.replace(/\s*\[[^\]]+\]\s*$/, "").slice(0, 500),
     episode: integerEpisode(episodeLabel),
     episodeLabel: episodeLabel.slice(0, 100),
+    cover,
+    totalEpisodes,
   };
 }
 export function watchedRatio(
@@ -105,6 +191,7 @@ export function historyEvents(
     if (!seriesId || !/^\d+$/.test(seriesId) || !title) return [];
     const href = card.querySelector("a.play-btn")?.getAttribute("href") ?? "";
     const videoId = aniVideoId(href);
+    const cover = extractCover(card, ["img"]);
     const width = (
       card.querySelector(".progress-bar .progress") as HTMLElement | null
     )?.style.width;
@@ -132,6 +219,8 @@ export function historyEvents(
         title: title.slice(0, 500),
         episode: integerEpisode(episodeLabel),
         episodeLabel: episodeLabel.slice(0, 100),
+        cover,
+        totalEpisodes: null,
         watchedAt,
         capturedAt: now.toISOString(),
         ratio,

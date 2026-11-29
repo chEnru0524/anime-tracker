@@ -10,10 +10,71 @@ export function matchingBinding(event: WatchEvent, bindings: Binding[]) {
   );
   return matches.length === 1 ? matches[0] : undefined;
 }
-export function bahamutRecord(event: WatchEvent): RecordEntry {
-  const id = 2_000_000_000_000 + Number(event.seriesId);
-  if (!Number.isSafeInteger(id) || Number(event.seriesId) >= 1_000_000_000_000)
+const BAHAMUT_SUMMARY_PREFIX = "由動畫瘋觀看紀錄建立；";
+function bahamutSummary(cover: string, episodes: number | null) {
+  const missing = [
+    !cover && "封面",
+    "季度",
+    episodes === null && "總集數",
+  ].filter(Boolean);
+  return `${BAHAMUT_SUMMARY_PREFIX}${missing.join("、")}尚未補充。`;
+}
+function withBahamutMeta(
+  record: RecordEntry,
+  event: WatchEvent,
+  binding?: Binding,
+  minEpisodes = 0,
+): RecordEntry {
+  const cover = record.anime.cover || event.cover || "";
+  let episodes = record.anime.episodes;
+  if (record.anime.bahamutSeriesId) {
+    if (event.totalEpisodes != null) {
+      episodes = Math.max(
+        episodes ?? 0,
+        event.totalEpisodes,
+        record.progress,
+        minEpisodes,
+      );
+    }
+  } else if (
+    episodes === null &&
+    (!binding || binding.offset === 0) &&
+    event.totalEpisodes != null &&
+    event.totalEpisodes >= Math.max(record.progress, minEpisodes)
+  ) {
+    episodes = event.totalEpisodes;
+  }
+  const summary =
+    record.anime.bahamutSeriesId &&
+    record.anime.summary.startsWith(BAHAMUT_SUMMARY_PREFIX)
+      ? bahamutSummary(cover, episodes)
+      : record.anime.summary;
+  if (
+    cover === record.anime.cover &&
+    episodes === record.anime.episodes &&
+    summary === record.anime.summary
+  )
+    return record;
+  return {
+    ...record,
+    anime: {
+      ...record.anime,
+      cover,
+      episodes,
+      summary,
+    },
+  };
+}
+export function bahamutRecordId(seriesId: string) {
+  const id = 2_000_000_000_000 + Number(seriesId);
+  if (!Number.isSafeInteger(id) || Number(seriesId) >= 1_000_000_000_000)
     throw new Error("無法識別動畫瘋作品編號");
+  return id;
+}
+export function bahamutRecord(event: WatchEvent): RecordEntry {
+  const id = bahamutRecordId(event.seriesId);
+  const cover = event.cover ?? "";
+  const episodes = event.totalEpisodes ?? null;
   return newRecord(
     {
       id,
@@ -22,10 +83,10 @@ export function bahamutRecord(event: WatchEvent): RecordEntry {
       zh: event.title,
       ja: "",
       aliases: [],
-      cover: "",
-      summary: "由動畫瘋觀看紀錄建立；封面、季度與總集數尚未補充。",
+      cover,
+      summary: bahamutSummary(cover, episodes),
       genres: [],
-      episodes: null,
+      episodes,
       year: null,
       season: null,
       start: null,
@@ -38,6 +99,14 @@ export function bahamutRecord(event: WatchEvent): RecordEntry {
     "watching",
   );
 }
+export function backfillBahamutMeta(
+  record: RecordEntry,
+  event: WatchEvent,
+  binding?: Binding,
+): RecordEntry | null {
+  const next = withBahamutMeta(record, event, binding, record.progress);
+  return next === record ? null : recordSchema.parse(next);
+}
 export function mergeWatch(
   record: RecordEntry,
   event: WatchEvent,
@@ -47,19 +116,25 @@ export function mergeWatch(
   const episode =
     explicitEpisode ??
     (event.episode === null ? NaN : event.episode + binding.offset);
+  const enriched = withBahamutMeta(
+    record,
+    event,
+    binding,
+    Number.isInteger(episode) && episode > 0 ? episode : 0,
+  );
   if (
     !Number.isInteger(episode) ||
     episode < 1 ||
     episode > 100000 ||
-    (record.anime.episodes !== null && episode > record.anime.episodes)
+    (enriched.anime.episodes !== null && episode > enriched.anime.episodes)
   )
     throw new Error("對應集數超出總集數，請檢查季度與集數偏移。");
-  const progress = Math.max(record.progress, episode);
+  const progress = Math.max(enriched.progress, episode);
   const lastWatched = !event.watchedAt
-    ? record.lastWatched
-    : !record.lastWatched || event.watchedAt > record.lastWatched
+    ? enriched.lastWatched
+    : !enriched.lastWatched || event.watchedAt > enriched.lastWatched
       ? event.watchedAt
-      : record.lastWatched;
+      : enriched.lastWatched;
   const list = [
     {
       name: "巴哈姆特動畫瘋",
@@ -71,10 +146,10 @@ export function mergeWatch(
     },
   ];
   return recordSchema.parse({
-    ...record,
+    ...enriched,
     progress,
     lastWatched,
     customPlatforms: list,
-    status: record.status === "planned" ? "watching" : record.status,
+    status: enriched.status === "planned" ? "watching" : enriched.status,
   });
 }

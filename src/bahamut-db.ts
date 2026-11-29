@@ -7,7 +7,13 @@ import {
   type WatchEvent,
   type Binding,
 } from "./bahamut-schema";
-import { matchingBinding, mergeWatch, bahamutRecord } from "./bahamut-merge";
+import {
+  matchingBinding,
+  mergeWatch,
+  bahamutRecord,
+  bahamutRecordId,
+  backfillBahamutMeta,
+} from "./bahamut-merge";
 export async function readSync() {
   return (await (await db).get("bahamut", "state")) ?? emptySyncState();
 }
@@ -26,11 +32,44 @@ export async function receiveEvents(input: unknown) {
   const state =
     (await tx.objectStore("bahamut").get("state")) ?? emptySyncState();
   for (const event of events) {
-    if (
-      state.applied.includes(event.id) ||
-      state.pending.some((e) => e.id === event.id)
-    )
+    const pendingIdx = state.pending.findIndex((e) => e.id === event.id);
+    if (pendingIdx !== -1) {
+      const existing = state.pending[pendingIdx];
+      const cover = existing.cover || event.cover || null;
+      const totalEpisodes =
+        existing.totalEpisodes != null && event.totalEpisodes != null
+          ? Math.max(existing.totalEpisodes, event.totalEpisodes)
+          : (existing.totalEpisodes ?? event.totalEpisodes ?? null);
+      if (
+        cover !== (existing.cover ?? null) ||
+        totalEpisodes !== (existing.totalEpisodes ?? null)
+      ) {
+        state.pending[pendingIdx] = { ...existing, cover, totalEpisodes };
+      }
       continue;
+    }
+    if (state.applied.includes(event.id)) {
+      if (event.cover || event.totalEpisodes != null) {
+        const binding = matchingBinding(event, state.bindings);
+        const targetId =
+          binding?.animeId ??
+          (() => {
+            try {
+              return bahamutRecordId(event.seriesId);
+            } catch {
+              return null;
+            }
+          })();
+        if (targetId !== null) {
+          const existing = await tx.objectStore("records").get(targetId);
+          if (existing) {
+            const updated = backfillBahamutMeta(existing, event, binding);
+            if (updated) await tx.objectStore("records").put(updated);
+          }
+        }
+      }
+      continue;
+    }
     const binding = matchingBinding(event, state.bindings);
     let record =
       binding && (await tx.objectStore("records").get(binding.animeId));

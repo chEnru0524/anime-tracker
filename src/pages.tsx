@@ -15,6 +15,11 @@ import {
 import { useStore } from "./store";
 import { BulkCatalog } from "./bulk";
 import { matchesPeriod } from "./library-period";
+import {
+  planConsolidation,
+  consolidateLibraryInDb,
+  refreshAllCovers,
+} from "./library-consolidate";
 import type { Status } from "./model";
 import { formats, genres, validPage, type CatalogFilters } from "./catalog";
 export { Detail } from "./detail";
@@ -487,6 +492,8 @@ function Pagination({
 export function LibraryPage() {
   const [selected, setSelected] = useState<number[]>([]);
   const [targetStatus, setTargetStatus] = useState<Status>("completed");
+  const [organizing, setOrganizing] = useState(false);
+  const [organizeStatus, setOrganizeStatus] = useState("");
   const s = useStore(),
     [params, setParams] = useSearchParams(),
     [q, setQ] = useState(""),
@@ -497,6 +504,42 @@ export function LibraryPage() {
     season = params.get("season") ?? "",
     period = params.get("period") ?? "";
   useEffect(() => setSelected([]), [status, year, season, period, q, platform]);
+  async function organizeLibrary() {
+    if (organizing || s.busy) return;
+    const plan = planConsolidation(s.records);
+    const afterCount = s.records.length - plan.removedCount;
+    const msg = plan.removedCount
+      ? `偵測到 ${plan.mergedCount} 組重複或多季作品可整合（將合併減少 ${plan.removedCount} 筆，剩餘 ${afterCount} 部），並將更新全部 ${afterCount} 部作品的封面與缺漏總集數。評分、備註與進度都會保留，確定執行嗎？`
+      : `目前沒有重複或多季作品需要整合；將直接更新全部 ${s.records.length} 部作品的封面與缺漏總集數。確定執行嗎？`;
+    if (!window.confirm(msg)) return;
+    setOrganizing(true);
+    setOrganizeStatus("正在整合重複與多季作品…");
+    try {
+      const merged = await consolidateLibraryInDb();
+      await s.reload();
+      setSelected([]);
+      const covers = await refreshAllCovers(
+        merged.records,
+        (done, total, currentTitle) => {
+          setOrganizeStatus(
+            done < total
+              ? `正在更新封面（${done + 1} / ${total}）：${currentTitle}`
+              : "正在儲存整理結果…",
+          );
+        },
+      );
+      await s.reload();
+      setOrganizeStatus(
+        `整理完成：整合 ${merged.mergedGroups} 組（減少 ${merged.removedCount} 筆），更新 ${covers.updated} 部封面／資料${covers.failed ? `（${covers.failed} 部暫時無法連線）` : ""}。`,
+      );
+    } catch (e) {
+      setOrganizeStatus(
+        e instanceof Error ? e.message : "整理失敗，請稍後重試。",
+      );
+    } finally {
+      setOrganizing(false);
+    }
+  }
   function filter(k: string, v: string) {
     const p = new URLSearchParams(params);
     v ? p.set(k, v) : p.delete(k);
@@ -641,7 +684,16 @@ export function LibraryPage() {
       </p>
       <div className="bulk-bar">
         <button
-          disabled={s.busy}
+          className="primary"
+          disabled={s.busy || organizing || !s.records.length}
+          onClick={() => void organizeLibrary()}
+        >
+          {organizing
+            ? "正在整理與更新封面…"
+            : "整合重複與多季＋更新全部封面"}
+        </button>
+        <button
+          disabled={s.busy || organizing}
           onClick={() => setSelected(filtered.map((r) => r.anime.id))}
         >
           選取篩選結果
@@ -690,7 +742,9 @@ export function LibraryPage() {
         </button>
         <button
           disabled={
-            s.busy || !filtered.some((r) => selected.includes(r.anime.id))
+            s.busy ||
+            organizing ||
+            !filtered.some((r) => selected.includes(r.anime.id))
           }
           onClick={async () => {
             const ids = filtered
@@ -708,6 +762,11 @@ export function LibraryPage() {
           移除選取動畫
         </button>
       </div>
+      {organizeStatus && (
+        <p className="muted" role="status">
+          {organizeStatus}
+        </p>
+      )}
       {filtered.length ? (
         <div className="anime-grid">
           {filtered.map((r) => (

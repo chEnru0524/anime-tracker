@@ -9,7 +9,7 @@ import {
   ImageOff,
   LoaderCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "./store";
 import {
   title,
@@ -24,6 +24,9 @@ export const dateLabel = (date: string | null) =>
   date ? new Date(date).toLocaleDateString("zh-TW") : "未定";
 export function Cover({ anime }: { anime: Anime }) {
   const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [anime.cover]);
   return anime.cover && !broken ? (
     <img
       src={anime.cover}

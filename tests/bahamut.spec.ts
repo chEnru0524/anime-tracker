@@ -21,13 +21,15 @@ test("sync settings are accessible on mobile and reject an invalid extension ID"
   }
   expect(errors).toEqual([]);
 });
-const fixture = `<!doctype html><div class="anime_name"><h1>測試 [8]</h1><button onclick="animefun.toggleGather(99,123)">訂閱</button></div><section class="season"><li class="playing"><a data-ani-video-sn="456" href="?sn=456">8</a></li></section><div id="ani_video"><video></video></div>`;
+const fixture = `<!doctype html><head><meta property="og:image" content="https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG"></head><div class="anime_name"><h1>測試 [8]</h1><button onclick="animefun.toggleGather(99,123)">訂閱</button></div><section class="season"><ul><li><a data-ani-video-sn="450" href="?sn=450">1</a></li><li class="playing"><a data-ani-video-sn="456" href="?sn=456">8</a></li><li><a data-ani-video-sn="460" href="?sn=460">12</a></li></ul></section><div id="ani_video"><video></video></div>`;
 test("actual detector excludes advertisements and seeking; tracks unique played segments", async ({
   page,
 }) => {
-  await page.route("**/*", (r) =>
-    r.fulfill({ contentType: "text/html", body: fixture }),
-  );
+  await page.route("**/*", (r) => {
+    if (r.request().url().startsWith("https://api.gamer.com.tw/"))
+      return r.abort();
+    return r.fulfill({ contentType: "text/html", body: fixture });
+  });
   await page.clock.install();
   await page.goto("https://ani.gamer.com.tw/animeVideo.php?sn=456");
   await page.evaluate(() => {
@@ -95,6 +97,8 @@ test("actual detector excludes advertisements and seeking; tracks unique played 
     seriesId: "123",
     videoId: "456",
     episode: 8,
+    cover: "https://p2.bahamut.com.tw/B/ACG/c/21/0000120421.JPG",
+    totalEpisodes: 12,
     ratio: 0.8,
   });
 });
@@ -102,13 +106,32 @@ test("history DOM import stages genuine fields and loads more before returning",
   page,
 }) => {
   const card = (id: number) =>
-    `<div class="user-watch-list"><div class="anime-card"><div class="history-anime-title">Fixture ${id}</div><div data-anime-sn="${id}"></div><span class="user-lastwatch">8</span><div class="progress-bar"><div class="progress" style="width:50%"></div></div><a class="play-btn" href="https://ani.gamer.com.tw/animeVideo.php?sn=${id}"></a></div></div>`;
-  await page.route("**/*", (r) =>
-    r.fulfill({
+    `<div class="user-watch-list"><div class="anime-card"><img data-src="https://p2.bahamut.com.tw/B/ACG/c/${id}.JPG"><div class="history-anime-title">Fixture ${id}</div><div data-anime-sn="${id}"></div><span class="user-lastwatch">8</span><div class="progress-bar"><div class="progress" style="width:50%"></div></div><a class="play-btn" href="https://ani.gamer.com.tw/animeVideo.php?sn=${id}"></a></div></div>`;
+  await page.route("**/*", (r) => {
+    const u = new URL(r.request().url());
+    if (
+      u.origin === "https://api.gamer.com.tw" &&
+      u.pathname === "/anime/v1/video.php"
+    ) {
+      const sn = u.searchParams.get("videoSn");
+      return r.fulfill({
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "https://ani.gamer.com.tw" },
+        body: JSON.stringify({
+          data: {
+            anime: {
+              cover: `https://p2.bahamut.com.tw/B/ACG/c/${sn}.JPG`,
+              totalEpisode: sn === "123" ? 24 : 12,
+            },
+          },
+        }),
+      });
+    }
+    return r.fulfill({
       contentType: "text/html",
       body: `<div class="history-wrapper">${card(123)}<button class="anime-btn-show-more">更多</button></div><div class="user-watchTime-list" data-anime-sn="123"><a href="https://ani.gamer.com.tw/animeVideo.php?sn=123"><span class="date">2026.09.01 20:15</span></a></div>`,
-    }),
-  );
+    });
+  });
   await page.goto("https://ani.gamer.com.tw/viewList.php?u=fixture");
   await page.evaluate((extra) => {
     (window as any).captured = [];
@@ -153,8 +176,16 @@ test("history DOM import stages genuine fields and loads more before returning",
     kind: "history",
     seriesId: "123",
     episode: 8,
+    cover: "https://p2.bahamut.com.tw/B/ACG/c/123.JPG",
+    totalEpisodes: 24,
     ratio: 0.5,
     evidence: "site-history",
+  });
+  expect(events[1]).toMatchObject({
+    kind: "history",
+    seriesId: "124",
+    cover: "https://p2.bahamut.com.tw/B/ACG/c/124.JPG",
+    totalEpisodes: 12,
   });
   expect(events[0].watchedAt).not.toBeNull();
   expect(events[1].watchedAt).toBeNull();
