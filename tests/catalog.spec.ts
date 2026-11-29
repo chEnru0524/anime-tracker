@@ -59,10 +59,12 @@ test("Bangumi fallback total and jump use twenty-item offsets", async ({
 }) => {
   const offsets: number[] = [];
   await page.route("https://api.jikan.moe/**", (r) => r.abort());
+  await page.route("https://graphql.anilist.co/**", (r) => r.abort());
   await page.route("https://api.bgm.tv/**", (r) => {
     if (r.request().url().includes("calendar")) return r.fulfill({ json: [] });
     const u = new URL(r.request().url());
-    offsets.push(Number(u.searchParams.get("offset")));
+    if (u.searchParams.has("offset"))
+      offsets.push(Number(u.searchParams.get("offset")));
     return r.fulfill({
       json: {
         data: [

@@ -610,11 +610,9 @@ export const provider: AnimeProvider = {
         return { ...enriched, ...jikanPagination(r, page) };
       },
       async () => {
-        const [ani, bgm] = await Promise.all([
-          fetchAniListSeason(year, season, page, filters),
-          fetchBangumiSeasonMap(year, season),
-        ]);
+        const ani = await fetchAniListSeason(year, season, page, filters);
         if (ani && ani.items.length) {
+          const bgm = await fetchBangumiSeasonMap(year, season);
           const enriched = await applySeasonEnrichment(ani.items, bgm);
           return {
             ...ani,
