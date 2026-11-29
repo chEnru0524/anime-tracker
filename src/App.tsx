@@ -1,8 +1,6 @@
 import { registerLibraryTool } from "./webmcp";
-import { CloudPage } from "./cloud-page";
 import { BahamutSync } from "./bahamut-client";
-import { BahamutPage } from "./bahamut-page";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import {
   NavLink,
   Link,
@@ -32,7 +30,21 @@ import { useStore } from "./store";
 import { currentSeason, nextSeason, seasons, type Anime } from "./model";
 import { provider } from "./api";
 import { AnimeCard, Cover, Empty, Loading, dateLabel } from "./components";
-import { Catalog, LibraryPage, Detail, Stats, BackupPage } from "./pages";
+import { Catalog, LibraryPage, Detail } from "./pages";
+
+const CloudPage = lazy(() =>
+  import("./cloud-page").then((m) => ({ default: m.CloudPage })),
+);
+const BahamutPage = lazy(() =>
+  import("./bahamut-page").then((m) => ({ default: m.BahamutPage })),
+);
+const Stats = lazy(() =>
+  import("./settings").then((m) => ({ default: m.Stats })),
+);
+const BackupPage = lazy(() =>
+  import("./settings").then((m) => ({ default: m.BackupPage })),
+);
+
 const nav = [
   { to: "/", label: "首頁", icon: House },
   { to: "/library", label: "我的動畫", icon: Library },
@@ -132,23 +144,25 @@ export default function App() {
           {!s.ready ? (
             <Loading />
           ) : (
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/library" element={<LibraryPage />} />
-              <Route path="/season" element={<Catalog mode="season" />} />
-              <Route path="/upcoming" element={<Catalog mode="upcoming" />} />
-              <Route
-                path="/archive"
-                element={<Catalog key="archive" mode="archive" />}
-              />
-              <Route path="/search" element={<Catalog mode="search" />} />
-              <Route path="/anime/:id" element={<Detail />} />
-              <Route path="/stats" element={<Stats />} />
-              <Route path="/backup" element={<BackupPage />} />
-              <Route path="/sync" element={<BahamutPage />} />
-              <Route path="/account" element={<CloudPage />} />
-              <Route path="*" element={<Empty heading="找不到這個頁面" />} />
-            </Routes>
+            <Suspense fallback={<Loading />}>
+              <Routes>
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/library" element={<LibraryPage />} />
+                <Route path="/season" element={<Catalog mode="season" />} />
+                <Route path="/upcoming" element={<Catalog mode="upcoming" />} />
+                <Route
+                  path="/archive"
+                  element={<Catalog key="archive" mode="archive" />}
+                />
+                <Route path="/search" element={<Catalog mode="search" />} />
+                <Route path="/anime/:id" element={<Detail />} />
+                <Route path="/stats" element={<Stats />} />
+                <Route path="/backup" element={<BackupPage />} />
+                <Route path="/sync" element={<BahamutPage />} />
+                <Route path="/account" element={<CloudPage />} />
+                <Route path="*" element={<Empty heading="找不到這個頁面" />} />
+              </Routes>
+            </Suspense>
           )}
         </main>
         <footer>
@@ -163,6 +177,10 @@ export default function App() {
             ·{" "}
             <a href="https://bgm.tv" target="_blank" rel="noreferrer">
               Bangumi
+            </a>{" "}
+            ·{" "}
+            <a href="https://anilist.co" target="_blank" rel="noreferrer">
+              AniList
             </a>
           </span>
         </footer>

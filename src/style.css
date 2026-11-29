@@ -1897,3 +1897,33 @@ footer > span:first-child {
 .cloud-panel button {
   margin: 4px;
 }
+.platform-quick-search {
+  margin: 18px 0;
+  padding-top: 14px;
+  border-top: 1px solid #2b303c;
+}
+.platform-quick-search .muted {
+  margin: 0 0 10px;
+}
+.platform-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid #303b48;
+  background: #171e28;
+  color: #cfe6d9;
+  font-size: 13px;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.platform-chip:hover {
+  border-color: var(--green);
+  background: #1d2833;
+}

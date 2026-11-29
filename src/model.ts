@@ -56,6 +56,13 @@ export const animeSchema = z.object({
   format: z.string().max(100),
   platforms: z.array(platformSchema).max(100),
   detail: z.boolean(),
+  nextAiring: z
+    .object({
+      episode: z.number().int().positive(),
+      airingAt: z.number().int().positive(),
+    })
+    .nullable()
+    .optional(),
 });
 const date = z.iso.datetime();
 export const recordSchema = z

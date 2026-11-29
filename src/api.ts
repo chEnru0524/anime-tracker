@@ -1,5 +1,9 @@
 import { readCache, writeCache } from "./db";
-import { withTaiwanPlatforms } from "./taiwan-platforms";
+import {
+  withTaiwanPlatforms,
+  withTaiwanPlatformsBatch,
+} from "./taiwan-platforms";
+import { fetchAniListDetail, fetchAniListSeason } from "./anilist";
 import { type Anime, type Season, currentSeason } from "./model";
 import {
   jikanFilterParams,
@@ -191,12 +195,14 @@ function seasonDates(year: number, season: Season) {
     `${season === "fall" ? year + 1 : year}-${String(season === "fall" ? 1 : month + 3).padStart(2, "0")}-01`,
   ];
 }
-async function enrichList(
-  items: Anime[],
+const CATALOG_FRESH_TTL = 30 * 60 * 1000;
+const memoryCatalog = new Map<string, { at: number; data: CatalogResult }>();
+const pendingCatalog = new Map<string, Promise<CatalogResult>>();
+
+async function fetchBangumiSeasonMap(
   year?: number,
   season?: Season,
-): Promise<{ items: Anime[]; warning?: string }> {
-  if (!items.length) return { items };
+): Promise<{ map: Map<string, any>; ok: boolean }> {
   try {
     const range = year && season ? seasonDates(year, season) : null;
     const body = {
@@ -211,42 +217,88 @@ async function enrichList(
       },
     };
     const result = await request("/search/subjects?limit=100", body, true);
-    const byName = new Map<string, any>(
-      (result.data ?? []).map((b: any) => [keyName(b.name), b]),
-    );
     return {
-      items: items.map((a) => {
-        const b = byName.get(keyName(a.ja));
-        return b ? mergeChinese(a, b) : a;
-      }),
+      map: new Map<string, any>(
+        (result.data ?? []).map((b: any) => [keyName(b.name), b]),
+      ),
+      ok: true,
     };
   } catch {
-    return { items, warning: "中文資料暫時無法取得，目前顯示原文名稱。" };
+    return { map: new Map(), ok: false };
   }
+}
+
+async function applySeasonEnrichment(
+  items: Anime[],
+  bgmResult: { map: Map<string, any>; ok: boolean },
+): Promise<{ items: Anime[]; warning?: string }> {
+  if (!items.length) return { items };
+  const merged = items.map((a) => {
+    const b = bgmResult.map.get(keyName(a.ja));
+    return b ? mergeChinese(a, b) : a;
+  });
+  const withTw = await withTaiwanPlatformsBatch(merged);
+  return {
+    items: withTw,
+    ...(bgmResult.ok
+      ? {}
+      : { warning: "中文資料暫時無法取得，目前顯示原文名稱。" }),
+  };
+}
+
+async function enrichList(
+  items: Anime[],
+  year?: number,
+  season?: Season,
+): Promise<{ items: Anime[]; warning?: string }> {
+  if (!items.length) return { items };
+  const bgm = await fetchBangumiSeasonMap(year, season);
+  return applySeasonEnrichment(items, bgm);
 }
 async function catalog(
   key: string,
   run: () => Promise<CatalogResult>,
   fallback?: () => Promise<CatalogResult>,
 ): Promise<CatalogResult> {
-  try {
-    const result = await run();
-    await writeCache("catalog:v2:" + key, result);
-    return result;
-  } catch (error) {
-    const cached = await readCache("catalog:v2:" + key);
-    if (cached)
-      return {
-        ...(cached.data as CatalogResult),
-        cachedAt: cached.at,
-        warning: "連線失敗，顯示上次快取的資料。",
-      };
-    if (fallback) {
-      const result = await fallback();
-      await writeCache("catalog:v2:" + key, result);
+  const mem = memoryCatalog.get(key);
+  if (mem && Date.now() - mem.at < CATALOG_FRESH_TTL) return mem.data;
+  const cached = await readCache("catalog:v3:" + key);
+  if (cached && Date.now() - cached.at < CATALOG_FRESH_TTL) {
+    const data = cached.data as CatalogResult;
+    memoryCatalog.set(key, { at: cached.at, data });
+    return data;
+  }
+  const inflight = pendingCatalog.get(key);
+  if (inflight) return inflight;
+  const job = (async () => {
+    try {
+      const result = await run();
+      const now = Date.now();
+      memoryCatalog.set(key, { at: now, data: result });
+      await writeCache("catalog:v3:" + key, result);
       return result;
+    } catch (error) {
+      if (cached)
+        return {
+          ...(cached.data as CatalogResult),
+          cachedAt: cached.at,
+          warning: "連線失敗，顯示上次快取的資料。",
+        };
+      if (fallback) {
+        const result = await fallback();
+        const now = Date.now();
+        memoryCatalog.set(key, { at: now, data: result });
+        await writeCache("catalog:v3:" + key, result);
+        return result;
+      }
+      throw error;
     }
-    throw error;
+  })();
+  pendingCatalog.set(key, job);
+  try {
+    return await job;
+  } finally {
+    pendingCatalog.delete(key);
   }
 }
 // Namespaced positive IDs keep fallback subjects separate from MAL IDs.
@@ -495,15 +547,31 @@ export const provider: AnimeProvider = {
           if (filters.upcomingOnly) params.set("status", "upcoming");
           path = `/anime?${params}&page=${page}&limit=24&sfw=true&order_by=popularity&sort=asc`;
         }
-        const r = await request(path);
-        const enriched = await enrichList(
+        const [r, bgm] = await Promise.all([
+          request(path),
+          fetchBangumiSeasonMap(year, season),
+        ]);
+        const enriched = await applySeasonEnrichment(
           (r.data ?? []).map(normalize),
-          year,
-          season,
+          bgm,
         );
         return { ...enriched, ...jikanPagination(r, page) };
       },
-      () => {
+      async () => {
+        const [ani, bgm] = await Promise.all([
+          fetchAniListSeason(year, season, page, filters),
+          fetchBangumiSeasonMap(year, season),
+        ]);
+        if (ani && ani.items.length) {
+          const enriched = await applySeasonEnrichment(ani.items, bgm);
+          return {
+            ...ani,
+            items: enriched.items,
+            warning:
+              [ani.warning, enriched.warning].filter(Boolean).join(" ") ||
+              undefined,
+          };
+        }
         return bangumiCatalog("", page, range, filters);
       },
     );
@@ -517,12 +585,18 @@ export const provider: AnimeProvider = {
           params.set("start_date", `${year}-01-01`);
           params.set("end_date", `${year}-12-31`);
         }
-        const r = await request(
+        const path =
           year || filters.format || filters.genre
             ? `/anime?status=upcoming&${params}&order_by=start_date&sort=asc&sfw=true&page=${page}&limit=24`
-            : `/seasons/upcoming?page=${page}&limit=24&sfw=true`,
+            : `/seasons/upcoming?page=${page}&limit=24&sfw=true`;
+        const [r, bgm] = await Promise.all([
+          request(path),
+          fetchBangumiSeasonMap(year),
+        ]);
+        const enriched = await applySeasonEnrichment(
+          (r.data ?? []).map(normalize),
+          bgm,
         );
-        const enriched = await enrichList((r.data ?? []).map(normalize), year);
         return { ...enriched, ...jikanPagination(r, page) };
       },
       () =>
@@ -582,11 +656,31 @@ const jikanSearch = provider.search.bind(provider);
 const animeDetail = provider.detail.bind(provider);
 provider.detail = async (id) => {
   const result = await animeDetail(id);
-  const enriched = await withTaiwanPlatforms(result.anime);
+  const [tw, ani] = await Promise.all([
+    withTaiwanPlatforms(result.anime),
+    fetchAniListDetail(result.anime),
+  ]);
+  let anime = tw.anime;
+  if (ani) {
+    const mergedPlatforms = [
+      ...anime.platforms,
+      ...ani.platforms.filter(
+        (p) =>
+          !anime.platforms.some((e) => e.url === p.url || e.name === p.name),
+      ),
+    ];
+    anime = {
+      ...anime,
+      cover: anime.cover || ani.cover || "",
+      episodes: anime.episodes ?? ani.episodes ?? null,
+      nextAiring: ani.nextAiring ?? anime.nextAiring ?? null,
+      platforms: mergedPlatforms,
+    };
+  }
   return {
-    anime: enriched.anime,
+    anime,
     warning:
-      [result.warning, enriched.warning].filter(Boolean).join(" ") || undefined,
+      [result.warning, tw.warning].filter(Boolean).join(" ") || undefined,
   };
 };
 provider.search = async (query, page = 1) => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   matchTaiwanPlatforms,
   platformDatasetSchema,
+  taiwanPlatformSearchLinks,
 } from "./taiwan-platforms";
 import { type Anime } from "./model";
 const anime = { id: 99, ja: "作品", year: 2025 } as Anime;
@@ -85,5 +86,38 @@ describe("Taiwan platform matching", () => {
         { ...data, items: [...data.items, ...data.items] },
       ),
     ).toEqual([]);
+  });
+  it("matches Bahamut Chinese-titled records via titleTranslate and builds Taiwan search links", () => {
+    const withTranslate = {
+      ...data,
+      items: [
+        {
+          title: "葬送のフリーレン",
+          titleTranslate: { "zh-Hant": ["葬送的芙莉蓮"] },
+          begin: "2023-09-29",
+          sites: [{ site: "tw", id: "88" }],
+        },
+      ],
+    };
+    const bahaAnime = {
+      id: 2_000_000_113_366,
+      bahamutSeriesId: "113366",
+      title: "葬送的芙莉蓮",
+      zh: "葬送的芙莉蓮",
+      ja: "",
+      year: 2023,
+    } as Anime;
+    expect(matchTaiwanPlatforms(bahaAnime, withTranslate)).toEqual([
+      {
+        name: "平台",
+        url: "https://example.com/88",
+        region: "台灣",
+        source: "api",
+      },
+    ]);
+    const links = taiwanPlatformSearchLinks(bahaAnime);
+    expect(links.length).toBeGreaterThanOrEqual(8);
+    expect(links[0].url).toContain("ani.gamer.com.tw/search.php?keyword=");
+    expect(links.some((l) => l.name === "Netflix")).toBe(true);
   });
 });

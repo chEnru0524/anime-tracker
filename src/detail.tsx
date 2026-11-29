@@ -9,6 +9,11 @@ import {
   Star,
 } from "lucide-react";
 import { provider } from "./api";
+import { fetchAniListDetail } from "./anilist";
+import {
+  withTaiwanPlatforms,
+  taiwanPlatformSearchLinks,
+} from "./taiwan-platforms";
 import { useStore } from "./store";
 import { AddButtons, Cover, Loading, Progress, dateLabel } from "./components";
 import {
@@ -23,6 +28,30 @@ import {
   type RecordEntry,
   type Platform,
 } from "./model";
+function nextAiringLabel(
+  next: { episode: number; airingAt: number } | null | undefined,
+) {
+  if (!next) return null;
+  const ms = next.airingAt * 1000 - Date.now();
+  const date = new Date(next.airingAt * 1000);
+  const when = date.toLocaleString("zh-TW", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  if (ms <= 0) return `第 ${next.episode} 集（${when}）`;
+  const hours = Math.floor(ms / 3600000);
+  const days = Math.floor(hours / 24);
+  const rel =
+    days >= 1
+      ? `${days} 天後`
+      : hours >= 1
+        ? `${hours} 小時後`
+        : `${Math.max(1, Math.ceil(ms / 60000))} 分鐘後`;
+  return `第 ${next.episode} 集 · ${rel}（${when}）`;
+}
 export function Detail() {
   const { id } = useParams(),
     location = useLocation(),
@@ -35,7 +64,19 @@ export function Detail() {
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (record?.anime.bahamutSeriesId) setAnime(record.anime);
+    if (record?.anime.bahamutSeriesId) {
+      setAnime((prev) =>
+        prev && prev.id === record.anime.id
+          ? {
+              ...record.anime,
+              platforms: prev.platforms.length
+                ? prev.platforms
+                : record.anime.platforms,
+              nextAiring: prev.nextAiring ?? record.anime.nextAiring,
+            }
+          : record.anime,
+      );
+    }
   }, [record?.anime]);
   useEffect(() => {
     let active = true;
@@ -43,8 +84,33 @@ export function Detail() {
     setLoading(true);
     setError("");
     if (record?.anime.bahamutSeriesId) {
-      setLoading(false);
-      return;
+      Promise.all([
+        withTaiwanPlatforms(record.anime),
+        fetchAniListDetail(record.anime),
+      ])
+        .then(([tw, ani]) => {
+          if (!active) return;
+          let enriched = tw.anime;
+          if (ani) {
+            const extraPlatforms = ani.platforms.filter(
+              (p) =>
+                !enriched.platforms.some(
+                  (e) => e.url === p.url || e.name === p.name,
+                ),
+            );
+            enriched = {
+              ...enriched,
+              platforms: [...enriched.platforms, ...extraPlatforms],
+              nextAiring: ani.nextAiring ?? enriched.nextAiring ?? null,
+            };
+          }
+          setAnime(enriched);
+        })
+        .catch(() => {})
+        .finally(() => active && setLoading(false));
+      return () => {
+        active = false;
+      };
     }
     if (!/^\d+$/.test(id ?? "") || Number(id) <= 0) {
       setError("無效的動畫編號");
@@ -148,6 +214,12 @@ export function Detail() {
               <span>完結日期</span>
               <b>{dateLabel(a.end)}</b>
             </div>
+            {nextAiringLabel(a.nextAiring) && (
+              <div>
+                <span>下一集播出</span>
+                <b>{nextAiringLabel(a.nextAiring)}</b>
+              </div>
+            )}
           </div>
           <section className="detail-section">
             <h2>關於這部動畫</h2>
@@ -165,13 +237,17 @@ export function Detail() {
             <p className="muted">
               優先顯示 {s.settings.region}
               。台灣標記依據播放資料來源，可能因授權到期而異動；請以平台實際播放結果為準。手動設定優先。
-              台灣平台補充來源：
+              平台補充來源：
               <a
                 href="https://github.com/bangumi-data/bangumi-data"
                 target="_blank"
                 rel="noreferrer"
               >
                 bangumi-data（CC BY 4.0）
+              </a>
+              與{" "}
+              <a href="https://anilist.co" target="_blank" rel="noreferrer">
+                AniList
               </a>
               。未標示地區的平台不代表台灣可播。
             </p>
@@ -200,10 +276,26 @@ export function Detail() {
               <p className="muted platform-empty">
                 目前沒有平台資訊。
                 {record
-                  ? "可在下方新增自己的觀看平台。"
-                  : "加入收藏後，即可新增正版觀看平台。"}
+                  ? "可在下方新增自己的觀看平台，或直接用台灣正版平台搜尋。"
+                  : "加入收藏後，即可新增正版觀看平台，或直接用下方連結搜尋。"}
               </p>
             )}
+            <div className="platform-quick-search">
+              <p className="muted">在台灣正版平台快速搜尋這部作品：</p>
+              <div className="platform-chips">
+                {taiwanPlatformSearchLinks(a).map((item) => (
+                  <a
+                    key={item.name}
+                    className="platform-chip"
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {item.name} <ExternalLink size={12} />
+                  </a>
+                ))}
+              </div>
+            </div>
             {record && <PlatformEditor anime={a} record={record} />}
           </section>
           {loading && <p className="muted">正在更新動畫詳細資料…</p>}
