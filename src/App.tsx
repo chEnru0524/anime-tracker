@@ -1,5 +1,6 @@
 import { registerLibraryTool } from "./webmcp";
 import { BahamutSync } from "./bahamut-client";
+import { readSync } from "./bahamut-db";
 import { Suspense, lazy, useEffect, useState } from "react";
 import {
   NavLink,
@@ -62,11 +63,21 @@ export default function App() {
   useEffect(registerLibraryTool, []);
   const s = useStore(),
     [query, setQuery] = useState(""),
+    [pendingSync, setPendingSync] = useState(0),
     navigate = useNavigate(),
     location = useLocation();
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [location.pathname]);
+  useEffect(() => {
+    const refreshPending = () =>
+      void readSync()
+        .then((st) => setPendingSync(st.pending.length))
+        .catch(() => {});
+    refreshPending();
+    window.addEventListener("yoru-bahamut", refreshPending);
+    return () => window.removeEventListener("yoru-bahamut", refreshPending);
+  }, [s.records.length]);
   return (
     <div className="app">
       <BahamutSync />
@@ -102,6 +113,11 @@ export default function App() {
           <NavLink to="/sync">
             <Play size={19} />
             動畫瘋同步
+            {pendingSync > 0 ? (
+              <b>{pendingSync}</b>
+            ) : s.settings.bahamut && !s.settings.bahamut.enabled ? (
+              <small>已暫停</small>
+            ) : null}
           </NavLink>
           <NavLink to="/backup">
             <Database size={19} />

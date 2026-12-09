@@ -337,4 +337,18 @@ describe("trust boundaries and completion evidence", () => {
       totalEpisodes: 13,
     });
   });
+  it("grows episodes on airing Bahamut records when a newer episode is watched without totalEpisodes", async () => {
+    await receiveEvents([
+      { ...event, id: "ep8", episode: 8, totalEpisodes: 8 },
+    ]);
+    await receiveEvents([
+      { ...event, id: "ep9", episode: 9, episodeLabel: "9" },
+    ]);
+    const r = (await readLibrary()).find(
+      (x) => x.anime.bahamutSeriesId === "123",
+    )!;
+    expect(r.progress).toBe(9);
+    expect(r.anime.episodes).toBe(9);
+    expect((await readSync()).pending).toHaveLength(0);
+  });
 });

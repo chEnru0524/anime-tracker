@@ -35,6 +35,8 @@ function withBahamutMeta(
         record.progress,
         minEpisodes,
       );
+    } else if (episodes !== null && minEpisodes > episodes) {
+      episodes = Math.max(episodes, record.progress, minEpisodes);
     }
   } else if (
     episodes === null &&
